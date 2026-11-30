@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"/>
+<title>Family Time Clock</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--navy:#0e1825;--green:#0a7c45;--green2:#0f9e58;--red:#d93025;--gold:#d4a017;--muted:#78838f;--border:#e4e6ea}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--navy);min-height:100vh}
+button{font-family:inherit;cursor:pointer;border:none}
+input,select{font-family:inherit;font-size:1rem}
+.hide{display:none!important}
+.login{min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--navy);padding:20px}
+.box{background:var(--card);border-radius:18px;padding:28px 24px;width:100%;max-width:360px}
+.box h1{font-size:1.3rem;margin-bottom:18px}
+.field{margin-bottom:12px}
+.field label{display:block;font-size:.7rem;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:4px}
+.field input,.field select{width:100%;border:2px solid var(--border);border-radius:10px;padding:11px;outline:none;background:#fff}
+.field input:focus{border-color:var(--green2)}
+.btn{width:100%;background:var(--green);color:#fff;border-radius:12px;padding:13px;font-weight:700;font-size:1rem}
+.err{color:var(--red);font-size:.85rem;margin-bottom:10px;min-height:1em}
+.top{background:var(--navy);color:#fff;position:sticky;top:0;z-index:10}
+.top-row{display:flex;align-items:center;justify-content:space-between;padding:12px 14px}
+.top-row b{font-size:1.05rem}
+.out{background:rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:6px 10px;font-size:.75rem;font-weight:700}
+.tabs{display:flex;background:#1c2b3a}
+.tab{flex:1;padding:11px 2px;background:none;color:rgba(255,255,255,.55);font-weight:700;font-size:.8rem;border-bottom:3px solid transparent}
+.tab.on{color:#fff;border-bottom-color:var(--gold)}
+.view{padding:14px;max-width:560px;margin:0 auto}
+.card{background:var(--card);border-radius:16px;padding:18px;margin-bottom:12px;box-shadow:0 2px 12px rgba(14,24,37,.07)}
+.status{font-size:.8rem;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+.status.in{color:var(--green2)}
+.timer{font-size:2.6rem;font-weight:800;font-variant-numeric:tabular-nums;margin:6px 0}
+.money{font-size:2rem;font-weight:800;color:var(--green)}
+.sub{font-size:.8rem;color:var(--muted);margin-top:4px}
+.big{width:100%;border-radius:14px;padding:18px;font-size:1.2rem;font-weight:800;color:#fff;margin-top:14px}
+.big.in{background:var(--green2)}.big.out{background:var(--red)}
+.still{width:100%;background:var(--gold);color:#fff;border-radius:12px;padding:13px;font-weight:800;margin-top:10px}
+.banner{background:#fef3c7;border:2px solid #fbbf24;color:#92400e;border-radius:12px;padding:12px;font-weight:700;font-size:.9rem;margin-bottom:12px}
+.row{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--border);font-size:.9rem;gap:8px}
+.row:last-child{border-bottom:none}
+.row small{display:block;color:var(--muted);font-size:.72rem}
+.row b{color:var(--green);white-space:nowrap}
+.tot{display:flex;justify-content:space-between;font-weight:800;font-size:1.1rem}
+.mini{background:var(--bg);border-radius:8px;padding:6px 10px;font-size:.75rem;font-weight:700;color:var(--red)}
+.rateIn{width:80px;border:2px solid var(--border);border-radius:8px;padding:6px}
+.sv{background:var(--green);color:#fff;border-radius:8px;padding:7px 10px;font-weight:700;font-size:.8rem}
+</style>
+</head>
+<body>
+
+<div class="login" id="loginView">
+  <div class="box">
+    <h1>⏱️ Family Time Clock</h1>
+    <div class="err" id="loginErr"></div>
+    <div class="field"><label>Username</label><input id="lu" autocapitalize="none" autocomplete="username"/></div>
+    <div class="field"><label>Password</label><input id="lp" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()"/></div>
+    <button class="btn" onclick="doLogin()">Login</button>
+  </div>
+</div>
+
+<div id="appView" class="hide">
+  <div class="top">
+    <div class="top-row"><b id="who">—</b><button class="out" onclick="logout()">Logout</button></div>
+    <div class="tabs">
+      <button class="tab on" id="t-today" onclick="tab('today')">⏱ Today</button>
+      <button class="tab" id="t-reports" onclick="tab('reports')">📊 Reports</button>
+      <button class="tab hide" id="t-all" onclick="tab('all')">👨‍👩‍👧 Everyone</button>
+      <button class="tab" id="t-settings" onclick="tab('settings')">⚙️ Settings</button>
+    </div>
+  </div>
+
+  <div class="view" id="v-today">
+    <div class="banner hide" id="banner"></div>
+    <div class="card" style="text-align:center">
+      <div class="status" id="stLbl">Not punched in</div>
+      <div class="timer" id="timer">00:00:00</div>
+      <div class="money" id="live">$0.00</div>
+      <div class="sub" id="liveSub">Earned this shift</div>
+      <button class="big in" id="mainBtn" onclick="mainAction()">PUNCH IN</button>
+      <button class="still hide" id="stillBtn" onclick="stillHere()">✋ I'm still here</button>
+      <div class="sub hide" id="autoNote"></div>
+    </div>
+    <div class="card">
+      <div class="tot"><span>Today total</span><span id="todayTotal" style="color:var(--green)">$0.00</span></div>
+      <div class="sub" id="todayHours">0h 0m</div>
+      <div id="todayList" style="margin-top:8px"></div>
+    </div>
+  </div>
+
+  <div class="view hide" id="v-reports">
+    <div class="field"><select id="range" onchange="loadReports()">
+      <option value="7">Last 7 days</option><option value="month">This month</option>
+      <option value="30">Last 30 days</option><option value="all">All time</option></select></div>
+    <div class="card"><div class="tot"><span>Total</span><span id="repTotal" style="color:var(--green)">$0.00</span></div>
+      <div class="sub" id="repHours"></div></div>
+    <div class="card" id="repList"></div>
+  </div>
+
+  <div class="view hide" id="v-all">
+    <div class="card"><div class="tot"><span>Everyone today</span><span id="allTotal" style="color:var(--green)">$0.00</span></div></div>
+    <div class="card" id="allList"></div>
+  </div>
+
+  <div class="view hide" id="v-settings">
+    <div class="card">
+      <div class="field"><label>My hourly rate ($)</label><input id="rateIn" type="number" step="0.01" inputmode="decimal"/></div>
+      <button class="btn" onclick="saveRate()">Save rate</button>
+      <div class="sub">Applies to your next punch-in. A shift already running keeps its old rate.</div>
+    </div>
+    <div class="card">
+      <div class="field"><label>New password</label><input id="newPass" type="password"/></div>
+      <button class="btn" onclick="savePass()">Change password</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ═════════ PUT YOUR SUPABASE DETAILS HERE ═════════
+const SB  = 'https://ptwioyeqvwiyqzchyrgr.supabase.co';
+const KEY = 'sb_publishable_YBhBnefRiC_o65CQSYgeQw_Shxe6qAG';
+// ═══════════════════════════════════════════════════
+const H = 3600000, REMIND = 1 * H, AUTOCLOSE = 3 * H;
+let me = null, open = null, todayShifts = [], allUsers = [], notifiedKey = '';
+
+async function api(path, opts = {}) {
+  const r = await fetch(SB + '/rest/v1/' + path, Object.assign({}, opts, {
+    headers: Object.assign({ apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json', Prefer: 'return=representation' }, opts.headers || {})
+  }));
+  if (!r.ok) throw new Error(await r.text());
+  const t = await r.text(); return t ? JSON.parse(t) : null;
+}
+async function sha(s) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+}
+const $ = id => document.getElementById(id);
+const money = n => '$' + (n || 0).toFixed(2);
+const dur = ms => { const m = Math.floor(ms / 60000); return Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; };
+const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60].map(x => String(x).padStart(2, '0')).join(':'); };
+const endOf = s => s.punch_out ? new Date(s.punch_out).getTime() : Date.now();
+const durOf = s => endOf(s) - new Date(s.punch_in).getTime();
+const payOf = s => durOf(s) / H * parseFloat(s.rate);
+const dayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const dayKey = d => new Date(d).toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+const tm = d => new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+// ── LOGIN (remembered) ──
+async function doLogin() {
+  $('loginErr').textContent = '';
+  const u = $('lu').value.trim().toLowerCase(), p = $('lp').value;
+  if (!u || !p) { $('loginErr').textContent = 'Enter username and password.'; return; }
+  try {
+    const rows = await api('tc_users?username=eq.' + encodeURIComponent(u) + '&password_hash=eq.' + await sha(p) + '&select=*');
+    if (!rows.length) { $('loginErr').textContent = 'Wrong username or password.'; return; }
+    localStorage.setItem('tc_uid', rows[0].id);
+    me = rows[0]; start();
+  } catch (e) { $('loginErr').textContent = 'Error: ' + e.message; }
+}
+function logout() { localStorage.removeItem('tc_uid'); location.reload(); }
+document.addEventListener('DOMContentLoaded', async () => {
+  const id = localStorage.getItem('tc_uid');
+  if (!id) return;
+  try { const r = await api('tc_users?id=eq.' + id + '&select=*'); if (r.length) { me = r[0]; start(); } } catch (e) {}
+});
+
+async function start() {
+  $('loginView').classList.add('hide'); $('appView').classList.remove('hide');
+  $('who').textContent = '👤 ' + me.display_name;
+  $('rateIn').value = me.hourly_rate;
+  if (me.is_admin) $('t-all').classList.remove('hide');
+  await sweep(); await refreshToday();
+  setInterval(tick, 1000);
+  setInterval(async () => { await sweep(); await refreshToday(); }, 60000);
+  document.addEventListener('visibilitychange', async () => { if (!document.hidden) { await sweep(); await refreshToday(); } });
+}
+
+// ── Auto-fix forgotten punch-outs: close at last "still here" if 3h passed ──
+async function sweep() {
+  try {
+    const rows = await api('tc_shifts?punch_out=is.null&select=*');
+    for (const s of rows)
+      if (Date.now() - new Date(s.last_confirm).getTime() >= AUTOCLOSE)
+        await api('tc_shifts?id=eq.' + s.id, { method: 'PATCH', body: JSON.stringify({ punch_out: s.last_confirm, auto_closed: true }) });
+  } catch (e) {}
+}
+
+async function refreshToday() {
+  try {
+    todayShifts = await api('tc_shifts?user_id=eq.' + me.id + '&punch_in=gte.' + dayStart().toISOString() + '&order=punch_in');
+    const o = await api('tc_shifts?user_id=eq.' + me.id + '&punch_out=is.null&select=*');
+    open = o[0] || null;
+    if (open && !todayShifts.find(s => s.id === open.id)) todayShifts.push(open);
+  } catch (e) {}
+  renderToday(); tick();
+}
+
+function renderToday() {
+  const b = $('mainBtn');
+  if (open) { b.textContent = 'PUNCH OUT'; b.className = 'big out'; $('stillBtn').classList.remove('hide'); $('stLbl').textContent = 'Working since ' + tm(open.punch_in); $('stLbl').className = 'status in'; $('autoNote').classList.remove('hide'); }
+  else { b.textContent = 'PUNCH IN'; b.className = 'big in'; $('stillBtn').classList.add('hide'); $('stLbl').textContent = 'Not punched in'; $('stLbl').className = 'status'; $('autoNote').classList.add('hide'); $('banner').classList.add('hide'); }
+  $('todayList').innerHTML = todayShifts.map(s =>
+    `<div class="row"><span>${tm(s.punch_in)} → ${s.punch_out ? tm(s.punch_out) : 'now'}<small>${dur(durOf(s))}${s.auto_closed ? ' · auto-closed at last check-in' : ''}</small></span><b>${money(payOf(s))}</b></div>`).join('');
+}
+
+function tick() {
+  if (!me) return;
+  if (open) {
+    const el = Date.now() - new Date(open.punch_in).getTime();
+    $('timer').textContent = clock(el);
+    $('live').textContent = money(el / H * parseFloat(open.rate));
+    $('liveSub').textContent = 'Earned this shift · $' + parseFloat(open.rate).toFixed(2) + '/hr';
+    const since = Date.now() - new Date(open.last_confirm).getTime();
+    const left = AUTOCLOSE - since;
+    $('autoNote').textContent = 'Last check-in ' + tm(open.last_confirm) + ' · auto-fix in ' + clock(left);
+    if (left <= 0) { sweep().then(refreshToday); return; }
+    if (since >= REMIND) {
+      $('banner').textContent = '⏰ Are you still there? Tap "I\'m still here" or your shift will be cut back to ' + tm(open.last_confirm) + ' in ' + clock(left) + '.';
+      $('banner').classList.remove('hide');
+      const key = open.id + '_' + open.last_confirm + '_' + Math.floor(since / REMIND);
+      if (key !== notifiedKey) { notifiedKey = key; notify('Are you still working? Tap "I\'m still here".'); }
+    } else $('banner').classList.add('hide');
+  } else { $('timer').textContent = '00:00:00'; $('live').textContent = '$0.00'; $('liveSub').textContent = 'Earned this shift'; }
+  const tot = todayShifts.reduce((a, s) => a + payOf(s), 0), ms = todayShifts.reduce((a, s) => a + durOf(s), 0);
+  $('todayTotal').textContent = money(tot); $('todayHours').textContent = dur(ms) + ' worked today';
+}
+
+function notify(msg) {
+  try { if ('Notification' in window && Notification.permission === 'granted') new Notification('⏱️ Time Clock', { body: msg }); } catch (e) {}
+  try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {}
+}
+
+async function mainAction() {
+  try {
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    if (open) {
+      if (!confirm('Punch out now?')) return;
+      await api('tc_shifts?id=eq.' + open.id, { method: 'PATCH', body: JSON.stringify({ punch_out: new Date().toISOString() }) });
+    } else {
+      const now = new Date().toISOString();
+      const fresh = await api('tc_users?id=eq.' + me.id + '&select=*'); me = fresh[0];
+      await api('tc_shifts', { method: 'POST', body: JSON.stringify({ user_id: me.id, punch_in: now, last_confirm: now, rate: me.hourly_rate }) });
+    }
+    await refreshToday();
+  } catch (e) { alert('Error: ' + e.message); }
+}
+async function stillHere() {
+  try { await api('tc_shifts?id=eq.' + open.id, { method: 'PATCH', body: JSON.stringify({ last_confirm: new Date().toISOString() }) }); await refreshToday(); }
+  catch (e) { alert('Error: ' + e.message); }
+}
+
+// ── Tabs ──
+function tab(t) {
+  ['today', 'reports', 'all', 'settings'].forEach(x => { $('t-' + x).classList.toggle('on', x === t); $('v-' + x).classList.toggle('hide', x !== t); });
+  if (t === 'reports') loadReports(); if (t === 'all') loadAll(); if (t === 'today') refreshToday();
+}
+
+// ── Reports ──
+async function loadReports() {
+  const r = $('range').value; let since = new Date(0);
+  if (r === 'month') { since = new Date(); since.setDate(1); since.setHours(0, 0, 0, 0); }
+  else if (r !== 'all') { since = dayStart(); since.setDate(since.getDate() - (parseInt(r) - 1)); }
+  try {
+    const rows = await api('tc_shifts?user_id=eq.' + me.id + '&punch_in=gte.' + since.toISOString() + '&order=punch_in.desc');
+    const days = {}; let tp = 0, tms = 0;
+    rows.forEach(s => { const k = dayKey(s.punch_in); (days[k] = days[k] || []).push(s); tp += payOf(s); tms += durOf(s); });
+    $('repTotal').textContent = money(tp); $('repHours').textContent = dur(tms) + ' worked';
+    $('repList').innerHTML = Object.keys(days).map(k => {
+      const d = days[k]; const p = d.reduce((a, s) => a + payOf(s), 0), m = d.reduce((a, s) => a + durOf(s), 0);
+      return `<div class="row"><span>${k}<small>${d.map(s => tm(s.punch_in) + '–' + (s.punch_out ? tm(s.punch_out) : 'now') + (s.auto_closed ? '*' : '')).join(' · ')}</small></span><span style="text-align:right"><b>${money(p)}</b><small>${dur(m)}</small></span></div>`;
+    }).join('') || '<div class="sub">No shifts yet.</div>';
+  } catch (e) { $('repList').textContent = 'Error: ' + e.message; }
+}
+
+// ── Everyone (admin) ──
+async function loadAll() {
+  try {
+    allUsers = await api('tc_users?select=*&order=id');
+    const sh = await api('tc_shifts?punch_in=gte.' + dayStart().toISOString());
+    let tot = 0;
+    $('allList').innerHTML = allUsers.map(u => {
+      const mine = sh.filter(s => s.user_id === u.id), p = mine.reduce((a, s) => a + payOf(s), 0); tot += p;
+      const on = mine.some(s => !s.punch_out);
+      return `<div class="row"><span>${on ? '🟢' : '⚪'} ${u.display_name}<small>${dur(mine.reduce((a, s) => a + durOf(s), 0))} today</small></span>
+        <span style="display:flex;gap:6px;align-items:center"><b>${money(p)}</b><input class="rateIn" id="r${u.id}" type="number" step="0.01" value="${u.hourly_rate}"/><button class="sv" onclick="setRate(${u.id})">Save</button></span></div>`;
+    }).join('');
+    $('allTotal').textContent = money(tot);
+  } catch (e) { $('allList').textContent = 'Error: ' + e.message; }
+}
+async function setRate(id) {
+  try { await api('tc_users?id=eq.' + id, { method: 'PATCH', body: JSON.stringify({ hourly_rate: parseFloat($('r' + id).value) || 0 }) }); alert('Rate saved'); } catch (e) { alert(e.message); }
+}
+
+// ── Settings ──
+async function saveRate() {
+  try { const v = parseFloat($('rateIn').value); if (isNaN(v) || v < 0) { alert('Enter a valid rate'); return; }
+    await api('tc_users?id=eq.' + me.id, { method: 'PATCH', body: JSON.stringify({ hourly_rate: v }) }); me.hourly_rate = v; alert('Rate saved'); } catch (e) { alert(e.message); }
+}
+async function savePass() {
+  const p = $('newPass').value; if (p.length < 4) { alert('At least 4 characters'); return; }
+  try { await api('tc_users?id=eq.' + me.id, { method: 'PATCH', body: JSON.stringify({ password_hash: await sha(p) }) }); $('newPass').value = ''; alert('Password changed'); } catch (e) { alert(e.message); }
+}
+</script>
+</body>
+</html>
