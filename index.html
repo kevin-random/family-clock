@@ -51,6 +51,14 @@ input,select{font-family:inherit;font-size:1rem}
 .team:last-child{border-bottom:none}
 .team-top{display:flex;justify-content:space-between;font-weight:700}
 .team-act{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
+.sec{font-weight:800;font-size:1rem;margin-bottom:6px}
+.back{background:none;color:var(--green);font-weight:800;font-size:.95rem;padding:4px 0 12px}
+.card.danger{border:2px solid #fecaca}
+.person{display:flex;justify-content:space-between;align-items:center;width:100%;background:none;text-align:left;padding:14px 0;border-bottom:1px solid var(--border);font-size:.95rem;color:var(--navy)}
+.person:last-child{border-bottom:none}
+.person small{display:block;color:var(--muted);font-size:.72rem;margin-top:2px}
+.person span:last-child{color:var(--green);font-weight:800;white-space:nowrap}
+.two{display:flex;gap:8px}.two .field{flex:1}
 </style>
 </head>
 <body>
@@ -79,6 +87,8 @@ input,select{font-family:inherit;font-size:1rem}
   <div class="view" id="v-today">
     <div class="notice bad hide" id="netNotice">📶 You're not on the store wifi. Punching is disabled here.</div>
     <div class="notice bad hide" id="hoursNotice">🕗 You can't punch in at these hours. Punch-in is open 8:00 AM – 9:15 PM (Lebanon time).</div>
+    <div class="notice bad hide" id="awayNotice"></div>
+    <div class="notice bad hide" id="lockNotice"></div>
     <div class="notice hide" id="banner"></div>
     <div class="card" style="text-align:center">
       <div class="status" id="stLbl">Not punched in</div>
@@ -106,26 +116,7 @@ input,select{font-family:inherit;font-size:1rem}
     <div class="card" id="repList"></div>
   </div>
 
-  <div class="view hide" id="v-team">
-    <div class="card"><div class="tot"><span>Everyone today</span><span id="allTotal" style="color:var(--green)">$0.00</span></div></div>
-    <div class="card" id="teamList"></div>
-    <div class="card">
-      <b>➕ New account</b>
-      <div class="field" style="margin-top:10px"><label>Username</label><input id="nuUser" autocapitalize="none"/></div>
-      <div class="field"><label>Display name</label><input id="nuName"/></div>
-      <div class="field"><label>Password</label><input id="nuPass"/></div>
-      <div class="field"><label>Hourly rate ($)</label><input id="nuRate" type="number" step="0.01" inputmode="decimal"/></div>
-      <div class="field"><label><input type="checkbox" id="nuAdmin"/> Admin (can see everything)</label></div>
-      <button class="btn" onclick="createUser()">Create account</button>
-    </div>
-    <div class="card">
-      <b>📶 Store network</b>
-      <div class="sub" id="netList" style="margin:6px 0 10px"></div>
-      <button class="btn alt" onclick="addNet(false)">Allow this network too</button>
-      <button class="btn alt" onclick="addNet(true)">Use ONLY this network</button>
-      <div class="sub">Press these while connected to the store wifi.</div>
-    </div>
-  </div>
+  <div class="view hide" id="v-team"><div id="teamBox"></div></div>
 
   <div class="view hide" id="v-settings">
     <div class="card"><div class="tot"><span>My hourly rate</span><span id="myRate"></span></div>
@@ -138,7 +129,7 @@ input,select{font-family:inherit;font-size:1rem}
 </div>
 
 <script>
-const H = 3600000, REMIND = H, AUTOCLOSE = 3 * H, TZ = 'Asia/Beirut';
+const AWAY = 600000, H = 3600000, REMIND = H, AUTOCLOSE = 3 * H, TZ = 'Asia/Beirut';
 let S = null, off = 0, notifiedKey = '', started = false;
 
 // Lebanon clock: uses the server's time, never the phone's
@@ -187,7 +178,7 @@ async function boot() {
   }
 }
 
-async function refresh() { S = await call('me'); $('myRate').textContent = money(parseFloat(S.user.hourly_rate)) + '/hr'; renderToday(); tick(); }
+async function refresh() { S = await call('me'); if (S.cut) alert('Your shift was stopped because you were off the store wifi for more than 10 minutes. Punch in again when you are back.'); $('myRate').textContent = money(parseFloat(S.user.hourly_rate)) + '/hr'; renderToday(); tick(); }
 
 function renderToday() {
   const open = S.open, b = $('mainBtn');
@@ -195,14 +186,22 @@ function renderToday() {
   $('hoursNotice').classList.toggle('hide', !(S.onNet && !S.inWindow && !open));
   if (open) { b.textContent = 'PUNCH OUT'; b.className = 'big out'; $('stillBtn').classList.remove('hide'); $('stLbl').textContent = 'Working since ' + tm(open.punch_in); $('stLbl').className = 'status in'; $('autoNote').classList.remove('hide'); }
   else { b.textContent = 'PUNCH IN'; b.className = 'big in'; $('stillBtn').classList.add('hide'); $('stLbl').textContent = 'Not punched in'; $('stLbl').className = 'status'; $('autoNote').classList.add('hide'); $('banner').classList.add('hide'); }
-  b.disabled = !S.onNet; $('stillBtn').disabled = !S.onNet;
+  b.disabled = !S.onNet || (!open && !!S.locked); $('stillBtn').disabled = !S.onNet;
+  $('lockNotice').classList.toggle('hide', !S.locked || !!open);
+  if (S.locked) $('lockNotice').textContent = '⏸ An admin clocked you out. You can punch in again at ' + tm(S.locked) + '.';
   const list = S.today.slice(); if (open && !list.find(s => s.id === open.id)) list.push(open); S.list = list;
   $('todayList').innerHTML = list.map(s =>
-    `<div class="row"><span>${tm(s.punch_in)} → ${s.punch_out ? tm(s.punch_out) : 'now'}<small>${dur(durOf(s))}${s.auto_closed ? ' · auto-closed at last check-in' : ''}</small></span><b>${money(payOf(s))}</b></div>`).join('');
+    `<div class="row"><span>${tm(s.punch_in)} → ${s.punch_out ? tm(s.punch_out) : 'now'}<small>${dur(durOf(s))}${s.auto_closed ? ' · ' + (s.close_reason || 'auto-closed at last check-in') : ''}${s.manual ? ' · added by admin' : ''}</small></span><b>${money(payOf(s))}</b></div>`).join('');
 }
 
 function tick() {
   if (!S) return; const open = S.open;
+  const aw = open && open.away_since ? AWAY - (nowMs() - new Date(open.away_since).getTime()) : null;
+  $('awayNotice').classList.toggle('hide', aw === null);
+  if (aw !== null) {
+    $('awayNotice').textContent = '📶 You are off the store wifi. Your shift stops counting in ' + clock(aw) + ' unless you get back.';
+    if (aw <= 0 && !window._r) { window._r = 1; refresh().catch(() => {}).finally(() => { window._r = 0; }); }
+  }
   if (open) {
     const el = nowMs() - new Date(open.punch_in).getTime();
     $('timer').textContent = clock(el);
@@ -260,41 +259,99 @@ async function loadReports() {
     $('repList').innerHTML = Object.keys(days).map(k => {
       const d = days[k];
       return `<div class="day"><span>${k}</span><span style="color:var(--green)">${money(d.reduce((a, s) => a + payOf(s), 0))} · ${dur(d.reduce((a, s) => a + durOf(s), 0))}</span></div>` +
-        d.map(s => `<div class="row"><span>${S.user.is_admin ? esc(s.tc_users ? s.tc_users.display_name : '') + ' · ' : ''}${tm(s.punch_in)} → ${s.punch_out ? tm(s.punch_out) : 'now'}<small>${dur(durOf(s))} @ $${parseFloat(s.rate).toFixed(2)}/hr${s.auto_closed ? ' · auto-closed at last check-in' : ''}</small></span><b>${money(payOf(s))}</b></div>`).join('');
+        d.map(s => `<div class="row"><span>${S.user.is_admin ? esc(s.tc_users ? s.tc_users.display_name : '') + ' · ' : ''}${tm(s.punch_in)} → ${s.punch_out ? tm(s.punch_out) : 'now'}<small>${dur(durOf(s))} @ $${parseFloat(s.rate).toFixed(2)}/hr${s.auto_closed ? ' · ' + (s.close_reason || 'auto-closed at last check-in') : ''}${s.manual ? ' · added by admin' : ''}</small></span><b>${money(payOf(s))}</b></div>`).join('');
     }).join('') || '<div class="sub">No shifts yet.</div>';
   } catch (e) { $('repList').textContent = e.message; }
 }
 
-// Team (admins)
+// Team (admins): list -> one person per page. Risky actions always ask first.
+let T = null, curId = null;
+const ago = d => dur(nowMs() - new Date(d).getTime());
+const todayStr = () => new Date(nowMs()).toLocaleDateString('en-CA', { timeZone: TZ });
+
 async function loadTeam() {
-  try {
-    const j = await call('team'); let tot = 0;
-    $('teamList').innerHTML = j.users.map(u => {
-      const mine = j.shifts.filter(s => s.user_id === u.id), p = mine.reduce((a, s) => a + payOf(s), 0); tot += p;
-      const on = mine.some(s => !s.punch_out);
-      return `<div class="team"><div class="team-top"><span>${on ? '🟢' : '⚪'} ${esc(u.display_name)} <small style="color:var(--muted)">@${esc(u.username)}${u.is_admin ? ' · admin' : ''}${u.is_active ? '' : ' · disabled'}</small></span><b style="color:var(--green)">${money(p)}</b></div>
-        <div class="sub">${dur(mine.reduce((a, s) => a + durOf(s), 0))} today</div>
-        <div class="team-act">$<input class="rateIn" id="r${u.id}" type="number" step="0.01" value="${u.hourly_rate}"/>
-          <button class="mini g" onclick="setRate(${u.id})">Save rate</button>
-          <button class="mini" onclick="resetPass(${u.id})">Password</button>
-          ${on ? `<button class="mini r" onclick="clockOut(${u.id})">Clock out</button>` : ''}
-          ${u.id !== S.user.id ? `<button class="mini ${u.is_active ? 'r' : 'g'}" onclick="setActive(${u.id},${!u.is_active})">${u.is_active ? 'Disable' : 'Enable'}</button>` : ''}</div></div>`;
-    }).join('');
-    $('allTotal').textContent = money(tot);
-    $('netList').textContent = 'Allowed: ' + (j.allowed.join(', ') || 'none');
-  } catch (e) { $('teamList').textContent = e.message; }
+  try { T = await call('team'); } catch (e) { $('teamBox').textContent = e.message; return; }
+  curId = null; let tot = 0;
+  const rows = T.users.map(u => {
+    const mine = T.shifts.filter(s => s.user_id === u.id), p = mine.reduce((a, s) => a + payOf(s), 0); tot += p;
+    const op = mine.find(s => !s.punch_out), on = !!op;
+    return `<button class="person" onclick="openPerson(${u.id})"><span>${on ? '🟢' : '⚪'} ${esc(u.display_name)}${u.is_active ? '' : ' (disabled)'}<small>${dur(mine.reduce((a, s) => a + durOf(s), 0))} today · $${parseFloat(u.hourly_rate).toFixed(2)}/hr${op ? '<br>✋ Last "still here": ' + tm(op.last_confirm) + ' (' + ago(op.last_confirm) + ' ago)' : ''}${u.locked_until && new Date(u.locked_until).getTime() > nowMs() ? '<br>⏸ Locked until ' + tm(u.locked_until) : ''}</small></span><span>${money(p)} ›</span></button>`;
+  }).join('');
+  $('teamBox').innerHTML = `<div class="card"><div class="tot"><span>Everyone today</span><span style="color:var(--green)">${money(tot)}</span></div></div>
+    <div class="card"><div class="sec">👥 People (tap one to manage)</div>${rows}</div>
+    <button class="btn alt" onclick="newUserPage()">➕ New account</button>
+    <button class="btn alt" onclick="netPage()">📶 Store network</button>`;
 }
-async function setRate(id) { try { await call('setRate', { userId: id, rate: $('r' + id).value }); alert('Rate saved (applies to next punch-in)'); } catch (e) { alert(e.message); } }
-async function resetPass(id) { const p = prompt('New password for this account:'); if (!p) return; try { await call('setPassword', { userId: id, password: p }); alert('Password changed'); } catch (e) { alert(e.message); } }
-async function clockOut(id) { if (!confirm('Clock this person out now?')) return; try { await call('clockOut', { userId: id }); loadTeam(); } catch (e) { alert(e.message); } }
-async function setActive(id, active) { try { await call('setActive', { userId: id, active }); loadTeam(); } catch (e) { alert(e.message); } }
+
+async function openPerson(id) {
+  try {
+    curId = id; T = await call('team');
+    const u = T.users.find(x => x.id === id), r = await call('report', { range: '30', userId: id });
+    const op = T.shifts.find(s => s.user_id === id && !s.punch_out), on = !!op, locked = u.locked_until && new Date(u.locked_until).getTime() > nowMs();
+    const shifts = r.shifts.map(s => `<div class="row"><span>${dayKey(s.punch_in)} · ${tm(s.punch_in)} → ${s.punch_out ? tm(s.punch_out) : 'now'}<small>${dur(durOf(s))} @ $${parseFloat(s.rate).toFixed(2)}/hr${s.auto_closed ? ' · ' + (s.close_reason || 'auto-closed') : ''}${s.manual ? ' · added by admin' : ''}</small></span><span style="display:flex;gap:8px;align-items:center"><b>${money(payOf(s))}</b><button class="mini r" onclick="delShift(${s.id})">Delete</button></span></div>`).join('') || '<div class="sub">No shifts in the last 30 days.</div>';
+    $('teamBox').innerHTML = `<button class="back" onclick="loadTeam()">‹ Back to team</button>
+      <div class="card"><div class="tot"><span>${esc(u.display_name)}</span><span>${on ? '🟢 working' : '⚪ off'}</span></div><div class="sub">@${esc(u.username)}${u.is_admin ? ' · admin' : ''}${u.is_active ? '' : ' · DISABLED'}</div></div>
+      <div class="card"><div class="sec">⏱ Current shift</div>${on ? `<div class="sub">Punched in at ${tm(op.punch_in)}<br>✋ Last "still here": <b style="color:var(--navy)">${tm(op.last_confirm)}</b> (${ago(op.last_confirm)} ago)</div>` : `<div class="sub">Not punched in.${locked ? '<br>⏸ Locked until ' + tm(u.locked_until) + ' (clocked out by an admin).' : ''}</div>${u.is_active ? '<button class="btn" style="margin-top:8px" onclick="punchInFor()">Punch in this person now</button>' : ''}`}</div>
+      <div class="card"><div class="sec">💲 Hourly rate</div><div class="sub">Applies from the next punch-in. Old shifts keep their old rate.</div>
+        <div class="team-act">$<input class="rateIn" id="pRate" type="number" step="0.01" value="${u.hourly_rate}"/><button class="mini g" onclick="saveRate()">Save rate</button></div></div>
+      <div class="card"><div class="sec">➕ Add hours</div><div class="sub">For missed or lost shifts. Paid at the current rate. Lebanon time.</div>
+        <div class="field" style="margin-top:8px"><label>Date</label><input id="ahDate" type="date" value="${todayStr()}"/></div>
+        <div class="two"><div class="field"><label>From</label><input id="ahFrom" type="time"/></div><div class="field"><label>To</label><input id="ahTo" type="time"/></div></div>
+        <button class="btn" onclick="addHours()">Add these hours</button></div>
+      <div class="card"><div class="sec">🧾 Shifts (last 30 days)</div>${shifts}</div>
+      <div class="card"><div class="sec">🔑 Password</div><div class="field"><input id="pPass" placeholder="New password"/></div><button class="btn alt" onclick="changePass()">Change password</button></div>
+      <div class="card danger"><div class="sec">⚠️ Danger zone</div>
+        ${on ? '<button class="btn" style="background:var(--red);margin-bottom:8px" onclick="clockOutNow()">Clock out now</button>' : ''}
+        ${u.id !== S.user.id ? `<button class="btn" style="background:${u.is_active ? 'var(--red)' : 'var(--green)'}" onclick="toggleActive(${!u.is_active})">${u.is_active ? 'Disable this account' : 'Enable this account'}</button>` : '<div class="sub">You can\'t disable your own account.</div>'}</div>`;
+  } catch (e) { alert(e.message); }
+}
+async function saveRate() {
+  const u = T.users.find(x => x.id === curId), v = parseFloat($('pRate').value);
+  if (isNaN(v) || v < 0) return alert('Enter a valid rate.');
+  if (!confirm(`Change ${u.display_name}'s rate from $${parseFloat(u.hourly_rate).toFixed(2)} to $${v.toFixed(2)} per hour?`)) return;
+  try { await call('setRate', { userId: curId, rate: v }); alert('Rate saved'); openPerson(curId); } catch (e) { alert(e.message); }
+}
+async function addHours() {
+  const date = $('ahDate').value, f = $('ahFrom').value, t = $('ahTo').value;
+  if (!date || !f || !t) return alert('Pick the date and both times.');
+  const u = T.users.find(x => x.id === curId), mins = (+t.slice(0, 2) * 60 + +t.slice(3)) - (+f.slice(0, 2) * 60 + +f.slice(3));
+  if (mins <= 0) return alert('"To" must be later than "From".');
+  if (!confirm(`Add ${dur(mins * 60000)} to ${u.display_name} on ${date} (${f} → ${t})?\nPay: ${money(mins / 60 * parseFloat(u.hourly_rate))}`)) return;
+  try { await call('addShift', { userId: curId, date, from: f, to: t }); alert('Hours added'); openPerson(curId); } catch (e) { alert(e.message); }
+}
+async function delShift(id) { if (!confirm('Delete this shift? This removes its hours and pay.')) return; try { await call('deleteShift', { shiftId: id }); openPerson(curId); } catch (e) { alert(e.message); } }
+async function changePass() { const p = $('pPass').value; if (!p) return alert('Type the new password.'); if (!confirm('Change this password?')) return; try { await call('setPassword', { userId: curId, password: p }); $('pPass').value = ''; alert('Password changed'); } catch (e) { alert(e.message); } }
+async function clockOutNow() { if (!confirm('Clock this person out right now?\nThey will not be able to punch in again for 10 minutes.')) return; try { await call('clockOut', { userId: curId }); openPerson(curId); } catch (e) { alert(e.message); } }
+async function toggleActive(active) { if (!confirm(active ? 'Enable this account?' : 'Disable this account? They will not be able to log in.')) return; try { await call('setActive', { userId: curId, active }); openPerson(curId); } catch (e) { alert(e.message); } }
+
+async function punchInFor() { const u = T.users.find(x => x.id === curId); if (!confirm('Punch in ' + u.display_name + ' right now?')) return; try { await call('punchInFor', { userId: curId }); openPerson(curId); } catch (e) { alert(e.message); } }
+
+function newUserPage() {
+  $('teamBox').innerHTML = `<button class="back" onclick="loadTeam()">‹ Back to team</button>
+    <div class="card"><div class="sec">➕ New account</div>
+      <div class="field"><label>Username (login)</label><input id="nuUser" autocapitalize="none"/></div>
+      <div class="field"><label>Display name</label><input id="nuName"/></div>
+      <div class="field"><label>Password</label><input id="nuPass"/></div>
+      <div class="field"><label>Hourly rate ($)</label><input id="nuRate" type="number" step="0.01" inputmode="decimal"/></div>
+      <div class="field"><label><input type="checkbox" id="nuAdmin"/> Admin (sees everything)</label></div>
+      <button class="btn" onclick="createUser()">Create account</button></div>`;
+}
 async function createUser() {
   try {
     await call('createUser', { username: $('nuUser').value, displayName: $('nuName').value, password: $('nuPass').value, rate: $('nuRate').value, isAdmin: $('nuAdmin').checked });
-    ['nuUser', 'nuName', 'nuPass', 'nuRate'].forEach(i => $(i).value = ''); $('nuAdmin').checked = false; alert('Account created'); loadTeam(); $('repUser').innerHTML = '';
+    $('repUser').innerHTML = ''; alert('Account created'); loadTeam();
   } catch (e) { alert(e.message); }
 }
-async function addNet(reset) { if (reset && !confirm('Remove all other networks and allow only this one?')) return; try { await call('addNetwork', { reset }); loadTeam(); refresh(); } catch (e) { alert(e.message); } }
+async function netPage() {
+  try {
+    const j = await call('team');
+    $('teamBox').innerHTML = `<button class="back" onclick="loadTeam()">‹ Back to team</button>
+      <div class="card"><div class="sec">📶 Store network</div><div class="sub" style="margin-bottom:10px">Allowed: ${esc(j.allowed.join(', ') || 'none')}<br>Press these only while connected to the store wifi.</div>
+        <button class="btn alt" onclick="addNet(false)">Allow this network too</button>
+        <button class="btn alt" onclick="addNet(true)">Use ONLY this network</button></div>`;
+  } catch (e) { alert(e.message); }
+}
+async function addNet(reset) { if (reset && !confirm('Remove all other networks and allow only this one?')) return; try { await call('addNetwork', { reset }); netPage(); refresh(); } catch (e) { alert(e.message); } }
 
 // Settings
 async function savePass() {
