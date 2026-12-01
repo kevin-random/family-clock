@@ -5,6 +5,8 @@ const SB = process.env.SUPABASE_URL || 'https://ptwioyeqvwiyqzchyrgr.supabase.co
 const SK = process.env.SUPABASE_SECRET_KEY;
 const OPEN_MIN = 8 * 60;          // 8:00 AM
 const CLOSE_MIN = 21 * 60 + 15;   // 9:15 PM
+const AWAY_MS = 10 * 60 * 1000;   // 10 minutes off the store wifi
+const LOCK_MS = 10 * 60 * 1000;   // 10 minute wait after an admin clocks someone out
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 
 async function db(path, opt = {}) {
@@ -29,6 +31,15 @@ function rangeStart(r, now) {
   if (r === 'all') return new Date(0);
   if (r === 'month') { const p = bp(now); return new Date(Date.UTC(p.year, p.month - 1, 1) - offset(now)); }
   const s = dayStart(now); s.setUTCDate(s.getUTCDate() - (parseInt(r, 10) - 1)); return s;
+}
+
+// Lebanon wall-clock date + time -> real UTC moment
+function beirutToUtc(d, t) {
+  const [y, m, dd] = d.split('-').map(Number), [h, mi] = t.split(':').map(Number);
+  const naive = Date.UTC(y, m - 1, dd, h, mi);
+  let g = naive - offset(new Date(naive));
+  g = naive - offset(new Date(g));
+  return new Date(g);
 }
 
 module.exports = async (req, res) => {
@@ -70,15 +81,27 @@ module.exports = async (req, res) => {
     const clean = x => { const c = Object.assign({}, x); delete c.password_hash; return c; };
 
     if (a === 'me') {
+      // Heartbeat: tracks the store wifi. Off the wifi 10+ min = shift stops at the last time seen on it.
+      let open = await openShift(u.id), cut = false;
+      const patch = async o => (await db('tc_shifts?id=eq.' + open.id, { method: 'PATCH', body: JSON.stringify(o) }))[0];
+      if (open) {
+        if (open.away_since && now - new Date(open.away_since) >= AWAY_MS) {
+          await patch({ punch_out: open.last_net || open.punch_in, auto_closed: true, close_reason: 'left store wifi' });
+          open = null; cut = true;
+        } else if (onNet) {
+          if (open.away_since || !open.last_net || now - new Date(open.last_net) > 20000) open = await patch({ last_net: now.toISOString(), away_since: null });
+        } else if (!open.away_since) open = await patch({ away_since: now.toISOString() });
+      }
       const today = await db('tc_shifts?user_id=eq.' + u.id + '&punch_in=gte.' + dayStart(now).toISOString() + '&order=punch_in');
-      return out({ user: clean(u), open: await openShift(u.id), today, onNet, inWindow, ip });
+      return out({ user: clean(u), open, today, onNet, inWindow, ip, cut, locked: u.locked_until && new Date(u.locked_until) > now ? u.locked_until : null });
     }
     if (a === 'punchIn') {
       needNet();
       if (!inWindow) return fail("You can't punch in at these hours. Punching in is allowed 8:00 AM to 9:15 PM (Lebanon time).");
+      if (u.locked_until && new Date(u.locked_until) > now) return fail('An admin clocked you out. You can punch in again at ' + new Date(u.locked_until).toLocaleTimeString('en-US', { timeZone: 'Asia/Beirut', hour: 'numeric', minute: '2-digit' }) + '.');
       if (await openShift(u.id)) return fail('You are already punched in.');
       const fresh = (await db('tc_users?id=eq.' + u.id + '&select=hourly_rate'))[0];
-      await db('tc_shifts', { method: 'POST', body: JSON.stringify({ user_id: u.id, punch_in: now.toISOString(), last_confirm: now.toISOString(), rate: fresh.hourly_rate }) });
+      await db('tc_shifts', { method: 'POST', body: JSON.stringify({ user_id: u.id, punch_in: now.toISOString(), last_confirm: now.toISOString(), last_net: now.toISOString(), rate: fresh.hourly_rate }) });
       return out({ ok: true });
     }
     if (a === 'punchOut') {
@@ -88,7 +111,7 @@ module.exports = async (req, res) => {
     }
     if (a === 'still') {
       needNet(); const o = await openShift(u.id); if (!o) return fail('You are not punched in.');
-      await db('tc_shifts?id=eq.' + o.id, { method: 'PATCH', body: JSON.stringify({ last_confirm: now.toISOString() }) });
+      await db('tc_shifts?id=eq.' + o.id, { method: 'PATCH', body: JSON.stringify({ last_confirm: now.toISOString(), last_net: now.toISOString(), away_since: null }) });
       return out({ ok: true });
     }
     if (a === 'report') {
@@ -129,7 +152,35 @@ module.exports = async (req, res) => {
       return out({ ok: true });
     }
     if (a === 'clockOut') {
-      await db('tc_shifts?user_id=eq.' + parseInt(b.userId, 10) + '&punch_out=is.null', { method: 'PATCH', body: JSON.stringify({ punch_out: now.toISOString() }) });
+      const uid = parseInt(b.userId, 10);
+      await db('tc_shifts?user_id=eq.' + uid + '&punch_out=is.null', { method: 'PATCH', body: JSON.stringify({ punch_out: now.toISOString() }) });
+      await db('tc_users?id=eq.' + uid, { method: 'PATCH', body: JSON.stringify({ locked_until: new Date(now.getTime() + LOCK_MS).toISOString() }) });
+      return out({ ok: true });
+    }
+    if (a === 'punchInFor') {
+      const uid = parseInt(b.userId, 10);
+      const tu = (await db('tc_users?id=eq.' + uid + '&is_active=eq.true&select=hourly_rate'))[0];
+      if (!tu) return fail('User not found or disabled.');
+      if (!inWindow) return fail('Punch-in is only open 8:00 AM to 9:15 PM (Lebanon time).');
+      if (await openShift(uid)) return fail('They are already punched in.');
+      await db('tc_shifts', { method: 'POST', body: JSON.stringify({ user_id: uid, punch_in: now.toISOString(), last_confirm: now.toISOString(), last_net: now.toISOString(), rate: tu.hourly_rate }) });
+      await db('tc_users?id=eq.' + uid, { method: 'PATCH', body: JSON.stringify({ locked_until: null }) });
+      return out({ ok: true });
+    }
+    if (a === 'addShift') {
+      const uid = parseInt(b.userId, 10), re = /^\d{2}:\d{2}$/;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '') || !re.test(b.from || '') || !re.test(b.to || '')) return fail('Pick a date and both times.');
+      const sIn = beirutToUtc(b.date, b.from), sOut = beirutToUtc(b.date, b.to);
+      if (isNaN(sIn) || isNaN(sOut) || sOut <= sIn) return fail('"To" must be later than "From".');
+      if (sOut - sIn > 16 * 3600000) return fail("A shift can't be longer than 16 hours.");
+      if (sOut > now) return fail("You can't add hours in the future.");
+      const usr = (await db('tc_users?id=eq.' + uid + '&select=hourly_rate'))[0];
+      if (!usr) return fail('User not found.');
+      await db('tc_shifts', { method: 'POST', body: JSON.stringify({ user_id: uid, punch_in: sIn.toISOString(), punch_out: sOut.toISOString(), last_confirm: sOut.toISOString(), last_net: sOut.toISOString(), rate: usr.hourly_rate, manual: true }) });
+      return out({ ok: true });
+    }
+    if (a === 'deleteShift') {
+      await db('tc_shifts?id=eq.' + parseInt(b.shiftId, 10), { method: 'DELETE' });
       return out({ ok: true });
     }
     if (a === 'addNetwork') {
