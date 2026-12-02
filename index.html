@@ -166,6 +166,17 @@ async function doLogin() {
 function logout() { localStorage.removeItem('tc_token'); location.reload(); }
 document.addEventListener('DOMContentLoaded', () => { if (localStorage.getItem('tc_token')) boot(); });
 
+// Store beacon: a store device (admin logged in) tells the server its address every minute,
+// so the allowed store network updates by itself when the provider changes the IP.
+const beaconOn = () => localStorage.getItem('tc_beacon') === '1' && S && S.user && S.user.is_admin;
+async function beaconPing() {
+  if (!beaconOn()) return;
+  try { await call('beacon'); localStorage.setItem('tc_beacon_last', String(Date.now())); } catch (e) {}
+}
+async function keepAwake() {
+  try { if (beaconOn() && navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+
 async function boot() {
   try { await refresh(); } catch (e) { return; }
   $('loginView').classList.add('hide'); $('appView').classList.remove('hide');
@@ -174,7 +185,9 @@ async function boot() {
   if (!started) {
     started = true; setInterval(tick, 1000);
     setInterval(() => refresh().catch(() => {}), 60000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh().catch(() => {}); });
+    setInterval(beaconPing, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh().catch(() => {}); beaconPing(); keepAwake(); } });
+    beaconPing(); keepAwake();
   }
 }
 
@@ -342,16 +355,36 @@ async function createUser() {
     $('repUser').innerHTML = ''; alert('Account created'); loadTeam();
   } catch (e) { alert(e.message); }
 }
+
+// Store network: manual addresses + automatic store beacon
 async function netPage() {
   try {
-    const j = await call('team');
+    const j = await call('team'), on = localStorage.getItem('tc_beacon') === '1', last = +localStorage.getItem('tc_beacon_last') || 0;
     $('teamBox').innerHTML = `<button class="back" onclick="loadTeam()">‹ Back to team</button>
-      <div class="card"><div class="sec">📶 Store network</div><div class="sub" style="margin-bottom:10px">Allowed: ${esc(j.allowed.join(', ') || 'none')}<br>Press these only while connected to the store wifi.</div>
+      <div class="card"><div class="sec">🛰 Store beacon (recommended)</div>
+        <div class="sub" style="margin-bottom:10px">Use one device that stays at the store (a PC or tablet). Keep this site open on it, logged in as an admin, with its screen set to never sleep. It reports the store's current address every minute, so the allowed network updates by itself when your provider changes the IP.<br><br>
+        This device: <b style="color:${on ? 'var(--green)' : 'var(--red)'}">${on ? 'ACTIVE' + (last ? ' · last report ' + tm(last) : '') : 'not a beacon'}</b></div>
+        <button class="btn ${on ? 'alt' : ''}" onclick="toggleBeacon()">${on ? 'Stop being the store beacon' : 'Make this device the store beacon'}</button></div>
+      <div class="card"><div class="sec">📶 Allowed addresses</div>
+        <div class="sub" style="margin-bottom:10px">Your current address: <b style="color:var(--navy)">${esc(j.ip || 'unknown')}</b><br>
+        Manual: ${esc(j.manual.join(', ') || 'none')}<br>Beacon (automatic): ${esc(j.beacon.join(', ') || 'none')}<br><br>Press these only while connected to the store wifi.</div>
         <button class="btn alt" onclick="addNet(false)">Allow this network too</button>
-        <button class="btn alt" onclick="addNet(true)">Use ONLY this network</button></div>`;
+        <button class="btn alt" onclick="addNet(true)">Use ONLY this network</button>
+        <button class="btn alt" style="background:#7a8794" onclick="addRange()">Allow the whole range (less secure)</button></div>`;
   } catch (e) { alert(e.message); }
 }
+async function toggleBeacon() {
+  if (localStorage.getItem('tc_beacon') === '1') { localStorage.removeItem('tc_beacon'); return netPage(); }
+  if (!confirm('Make THIS device the store beacon?\n\nDo this only on a device that is at the store, on the store wifi.')) return;
+  localStorage.setItem('tc_beacon', '1');
+  try { await call('beacon'); localStorage.setItem('tc_beacon_last', String(Date.now())); keepAwake(); } catch (e) { alert(e.message); }
+  netPage(); refresh().catch(() => {});
+}
 async function addNet(reset) { if (reset && !confirm('Remove all other networks and allow only this one?')) return; try { await call('addNetwork', { reset }); netPage(); refresh(); } catch (e) { alert(e.message); } }
+async function addRange() {
+  if (!confirm('Allow every address in your current range (for example 185.192.162.*)?\n\nThis is less secure: other customers of the same provider in that range could also punch in from outside the store.')) return;
+  try { await call('allowRange'); netPage(); refresh(); } catch (e) { alert(e.message); }
+}
 
 // Settings
 async function savePass() {
