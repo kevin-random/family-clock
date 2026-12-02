@@ -18,6 +18,18 @@ async function db(path, opt = {}) {
   return t ? JSON.parse(t) : null;
 }
 
+// Normalize an address: IPv4 stays as is, IPv6 is reduced to its /64 network prefix
+function norm(ip) {
+  ip = String(ip || '').trim().toLowerCase();
+  if (ip.startsWith('::ffff:') && ip.includes('.')) return ip.slice(7);
+  if (!ip.includes(':')) return ip;
+  if (ip.endsWith('::/64')) return ip;
+  const parts = ip.split('::'), hs = parts[0] ? parts[0].split(':') : [], ts = parts.length > 1 && parts[1] ? parts[1].split(':') : [];
+  const fill = parts.length > 1 ? Math.max(8 - hs.length - ts.length, 0) : 0;
+  const all = hs.concat(Array(fill).fill('0'), ts);
+  return all.slice(0, 4).map(x => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
+
 // ---- Lebanon time helpers (never uses the phone's clock) ----
 function bp(d) {
   const o = {};
@@ -71,9 +83,13 @@ module.exports = async (req, res) => {
     const admin = !!u.is_admin;
     const needAdmin = () => { if (!admin) throw new Error('Admins only.'); };
 
-    const st = await db('tc_settings?key=eq.allowed_ips&select=value');
-    const allowed = ((st[0] && st[0].value) || '').split(',').map(x => x.trim()).filter(Boolean);
-    const onNet = allowed.includes(ip);
+    // Allowed store addresses = manual list + beacon list (auto-updated by the store device)
+    const st = await db('tc_settings?key=in.(allowed_ips,beacon_ips)&select=key,value');
+    const getList = k => (((st.find(x => x.key === k) || {}).value) || '').split(',').map(x => x.trim()).filter(Boolean);
+    const manual = getList('allowed_ips'), beacon = getList('beacon_ips'), allowed = manual.concat(beacon);
+    const setKey = (k, v) => db('tc_settings?on_conflict=key', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ key: k, value: v }) });
+    const myN = norm(ip);
+    const onNet = !!ip && allowed.some(x => x.endsWith('.') ? ip.startsWith(x) : norm(x) === myN);
     const p = bp(now), mins = p.hour * 60 + p.minute;
     const inWindow = mins >= OPEN_MIN && mins < CLOSE_MIN;
     const needNet = () => { if (!onNet) throw new Error('You must be on the store wifi to do this.'); };
@@ -132,7 +148,13 @@ module.exports = async (req, res) => {
     if (a === 'team') {
       const users = (await db('tc_users?select=*&order=id')).map(clean);
       const shifts = await db('tc_shifts?punch_in=gte.' + dayStart(now).toISOString() + '&select=*');
-      return out({ users, shifts, allowed });
+      return out({ users, shifts, allowed, manual, beacon, ip });
+    }
+    if (a === 'beacon') {
+      // The store device calls this every minute; the newest address is remembered automatically.
+      if (!ip) return fail('Could not read your network address.');
+      if (beacon[0] !== myN) await setKey('beacon_ips', [myN].concat(beacon.filter(x => x !== myN)).slice(0, 4).join(','));
+      return out({ ok: true, ip: myN });
     }
     if (a === 'createUser') {
       const un = String(b.username || '').trim().toLowerCase();
@@ -185,9 +207,16 @@ module.exports = async (req, res) => {
     }
     if (a === 'addNetwork') {
       if (!ip) return fail('Could not read your network address.');
-      const list = b.reset ? [ip] : Array.from(new Set(allowed.concat(ip)));
-      await db('tc_settings?on_conflict=key', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ key: 'allowed_ips', value: list.join(',') }) });
-      return out({ ok: true, allowed: list });
+      const list = b.reset ? [myN] : Array.from(new Set(manual.concat(myN)));
+      await setKey('allowed_ips', list.join(','));
+      if (b.reset) await setKey('beacon_ips', '');
+      return out({ ok: true });
+    }
+    if (a === 'allowRange') {
+      const m = /^(\d+\.\d+\.\d+)\.\d+$/.exec(ip);
+      if (!m) return fail('Range is only available for IPv4 addresses. Your current address is ' + (ip || 'unknown') + '.');
+      await setKey('allowed_ips', Array.from(new Set(manual.concat(m[1] + '.'))).join(','));
+      return out({ ok: true });
     }
     return fail('Unknown action.');
   } catch (e) { return fail(e.message || 'Server error', 400); }
