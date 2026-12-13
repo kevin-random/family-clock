@@ -3,7 +3,7 @@ const webpush = require('web-push');
 let ready = false;
 function init() {
   if (ready) return;
-  const pub = process.env.VAPID_PUBLIC_KEY || 'BKVynt7fmfItIj6IOrBFG1ImxsBc9S_UcQcx856U4kid6Ul4BNG_DPLSDzYQL22cFIt4c5_LHWLjrZOOAHTdeZU', priv = process.env.VAPID_PRIVATE_KEY || '0cPlEooOxwVwLn1BErytzGS50FwhZj6wG9oVMiziwJM';
+  const pub = process.env.VAPID_PUBLIC_KEY, priv = process.env.VAPID_PRIVATE_KEY;
   if (!pub || !priv) throw new Error('VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY are missing on Vercel.');
   webpush.setVapidDetails('mailto:admin@example.com', pub, priv);
   ready = true;

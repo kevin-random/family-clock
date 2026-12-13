@@ -2,7 +2,7 @@
 const { db } = require('./_db');
 const push = require('./_push');
 module.exports = async (req, res) => {
-  const secret = process.env.CRON_SECRET || 'fd4610e303a597fec3c866fd8bf8c918087f090d40dce62d';
+  const secret = process.env.CRON_SECRET;
   const given = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || (req.query && req.query.key);
   if (!secret || given !== secret) return res.status(401).json({ error: 'Not allowed' });
   try {
