@@ -4,6 +4,12 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"/>
 <title>Family Time Clock</title>
+<link rel="manifest" href="/manifest.webmanifest"/>
+<link rel="apple-touch-icon" href="/icon-180.png"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-title" content="Time Clock"/>
+<meta name="theme-color" content="#0e1825"/>
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--navy:#0e1825;--green:#0a7c45;--green2:#0f9e58;--red:#d93025;--gold:#d4a017;--muted:#78838f;--border:#e4e6ea}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -24,7 +30,7 @@ input,select{font-family:inherit;font-size:1rem}
 .top-row{display:flex;align-items:center;justify-content:space-between;padding:12px 14px}
 .out{background:rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:6px 10px;font-size:.75rem;font-weight:700}
 .tabs{display:flex;background:#1c2b3a}
-.tab{flex:1;padding:11px 2px;background:none;color:rgba(255,255,255,.55);font-weight:700;font-size:.8rem;border-bottom:3px solid transparent}
+.tab{flex:1;padding:11px 2px;background:none;color:rgba(255,255,255,.55);font-weight:700;font-size:.72rem;border-bottom:3px solid transparent}
 .tab.on{color:#fff;border-bottom-color:var(--gold)}
 .view{padding:14px;max-width:620px;margin:0 auto}
 .card{background:var(--card);border-radius:16px;padding:18px;margin-bottom:12px;box-shadow:0 2px 12px rgba(14,24,37,.07)}
@@ -79,6 +85,7 @@ input,select{font-family:inherit;font-size:1rem}
     <div class="tabs">
       <button class="tab on" id="t-today" onclick="tab('today')">⏱ Today</button>
       <button class="tab" id="t-reports" onclick="tab('reports')">📊 Reports</button>
+      <button class="tab hide" id="t-pay" onclick="tab('pay')">💰 Pay</button>
       <button class="tab hide" id="t-team" onclick="tab('team')">👥 Team</button>
       <button class="tab" id="t-settings" onclick="tab('settings')">⚙️ Settings</button>
     </div>
@@ -116,9 +123,16 @@ input,select{font-family:inherit;font-size:1rem}
     <div class="card" id="repList"></div>
   </div>
 
+  <div class="view hide" id="v-pay"><div id="payBox"></div></div>
+
   <div class="view hide" id="v-team"><div id="teamBox"></div></div>
 
   <div class="view hide" id="v-settings">
+    <div class="card"><div class="sec">🔔 Notifications</div>
+      <div class="sub" id="pushStat" style="margin-bottom:10px"></div>
+      <button class="btn" onclick="enablePush(false).then(pushStatus)">Turn on notifications</button>
+      <button class="btn alt" onclick="testPush()">Send me a test notification</button>
+      <div class="sub">On iPhone: open the site from the Home Screen icon. If you added it before this update, delete the icon and add it again.</div></div>
     <div class="card"><div class="tot"><span>My hourly rate</span><span id="myRate"></span></div>
       <div class="sub">Only Kevin and David can change rates.</div></div>
     <div class="card">
@@ -181,7 +195,7 @@ async function boot() {
   try { await refresh(); } catch (e) { return; }
   $('loginView').classList.add('hide'); $('appView').classList.remove('hide');
   $('who').textContent = '👤 ' + S.user.display_name + (S.user.is_admin ? ' (admin)' : '');
-  if (S.user.is_admin) { $('t-team').classList.remove('hide'); $('repUserWrap').classList.remove('hide'); }
+  if (S.user.is_admin) { $('t-team').classList.remove('hide'); $('t-pay').classList.remove('hide'); $('repUserWrap').classList.remove('hide'); }
   if (!started) {
     started = true; setInterval(tick, 1000);
     setInterval(() => refresh().catch(() => {}), 60000);
@@ -189,9 +203,18 @@ async function boot() {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh().catch(() => {}); beaconPing(); keepAwake(); } });
     beaconPing(); keepAwake();
   }
+  if ('Notification' in window && Notification.permission === 'granted') enablePush(true);
+  if (/[?&]still=1/.test(location.search)) { history.replaceState(null, '', '/'); if (S.open) act('still'); }
+  pushStatus();
 }
 
-async function refresh() { S = await call('me'); if (S.cut) alert('Your shift was stopped because you were off the store wifi for more than 10 minutes. Punch in again when you are back.'); $('myRate').textContent = money(parseFloat(S.user.hourly_rate)) + '/hr'; renderToday(); tick(); }
+function applyState(j) {
+  S = j;
+  if (S.cut) alert('Your shift was stopped because you were off the store wifi for more than 10 minutes. Punch in again when you are back.');
+  $('myRate').textContent = money(parseFloat(S.user.hourly_rate)) + '/hr';
+  renderToday(); tick();
+}
+async function refresh() { applyState(await call('me')); }
 
 function renderToday() {
   const open = S.open, b = $('mainBtn');
@@ -199,7 +222,7 @@ function renderToday() {
   $('hoursNotice').classList.toggle('hide', !(S.onNet && !S.inWindow && !open));
   if (open) { b.textContent = 'PUNCH OUT'; b.className = 'big out'; $('stillBtn').classList.remove('hide'); $('stLbl').textContent = 'Working since ' + tm(open.punch_in); $('stLbl').className = 'status in'; $('autoNote').classList.remove('hide'); }
   else { b.textContent = 'PUNCH IN'; b.className = 'big in'; $('stillBtn').classList.add('hide'); $('stLbl').textContent = 'Not punched in'; $('stLbl').className = 'status'; $('autoNote').classList.add('hide'); $('banner').classList.add('hide'); }
-  b.disabled = !S.onNet || (!open && !!S.locked); $('stillBtn').disabled = !S.onNet;
+  b.disabled = busy || !S.onNet || (!open && !!S.locked); $('stillBtn').disabled = busy || !S.onNet;
   $('lockNotice').classList.toggle('hide', !S.locked || !!open);
   if (S.locked) $('lockNotice').textContent = '⏸ An admin clocked you out. You can punch in again at ' + tm(S.locked) + '.';
   const list = S.today.slice(); if (open && !list.find(s => s.id === open.id)) list.push(open); S.list = list;
@@ -240,21 +263,26 @@ function notify(msg) {
   try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {}
 }
 
-async function mainAction() {
-  try {
-    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
-    if (S.open) { if (!confirm('Punch out now?')) return; await call('punchOut'); }
-    else await call('punchIn');
-    await refresh();
-  } catch (e) { alert(e.message); refresh().catch(() => {}); }
+let busy = false;
+async function act(name, confirmMsg) {
+  if (busy) return;
+  if (confirmMsg && !confirm(confirmMsg)) return;
+  busy = true; $('mainBtn').disabled = true; $('stillBtn').disabled = true; $('mainBtn').textContent = 'Please wait…';
+  try { applyState(await call(name)); }
+  catch (e) { alert(e.message); try { await refresh(); } catch (x) {} }
+  finally { busy = false; renderToday(); }
 }
-async function stillHere() { try { await call('still'); await refresh(); } catch (e) { alert(e.message); } }
+function mainAction() {
+  if (!S.open && 'Notification' in window && Notification.permission === 'default') enablePush(true);
+  act(S.open ? 'punchOut' : 'punchIn', S.open ? 'Punch out now?' : null);
+}
+function stillHere() { act('still'); }
 
 // Tabs
 function tab(t) {
-  ['today', 'reports', 'team', 'settings'].forEach(x => { $('t-' + x).classList.toggle('on', x === t); $('v-' + x).classList.toggle('hide', x !== t); });
+  ['today', 'reports', 'pay', 'team', 'settings'].forEach(x => { $('t-' + x).classList.toggle('on', x === t); $('v-' + x).classList.toggle('hide', x !== t); });
   if (t === 'reports') { if (S.user.is_admin && !$('repUser').options.length) loadUserPicker(); else loadReports(); }
-  if (t === 'team') loadTeam(); if (t === 'today') refresh().catch(() => {});
+  if (t === 'pay') loadPay(); if (t === 'settings') pushStatus(); if (t === 'team') loadTeam(); if (t === 'today') refresh().catch(() => {});
 }
 async function loadUserPicker() {
   const j = await call('team');
@@ -355,7 +383,6 @@ async function createUser() {
     $('repUser').innerHTML = ''; alert('Account created'); loadTeam();
   } catch (e) { alert(e.message); }
 }
-
 // Store network: manual addresses + automatic store beacon
 async function netPage() {
   try {
@@ -385,6 +412,84 @@ async function addRange() {
   if (!confirm('Allow every address in your current range (for example 185.192.162.*)?\n\nThis is less secure: other customers of the same provider in that range could also punch in from outside the store.')) return;
   try { await call('allowRange'); netPage(); refresh(); } catch (e) { alert(e.message); }
 }
+
+// Payroll (admins): what you still owe, pay people, and see any date range
+let PR = null, prRange = null, payId = null, payBusy = false;
+async function loadPay(from, to) {
+  if (!prRange) { const t = todayStr(); prRange = { from: t.slice(0, 8) + '01', to: t }; }
+  if (from) prRange = { from, to };
+  try { PR = await call('payroll', prRange); } catch (e) { $('payBox').textContent = e.message; return; }
+  const rows = PR.rows.map(r => `<button class="person" onclick="openPay(${r.id})"><span>${esc(r.name)}${r.active ? '' : ' (disabled)'}<small>Earned in these dates: ${money(r.earned_range)} · ${dur(r.hours_range * H)}</small></span><span style="color:${r.owed > 0.004 ? 'var(--red)' : 'var(--green)'}">Owe ${money(r.owed)} ›</span></button>`).join('');
+  $('payBox').innerHTML = `<div class="card"><div class="sec">📅 Choose dates</div>
+      <div class="two"><div class="field"><label>From</label><input id="pfFrom" type="date" value="${prRange.from}"/></div><div class="field"><label>To</label><input id="pfTo" type="date" value="${prRange.to}"/></div></div>
+      <button class="btn alt" onclick="applyRange()">Show these dates</button></div>
+    <div class="card"><div class="tot"><span>Earned in these dates</span><span style="color:var(--green)">${money(PR.totals.earned_range)}</span></div>
+      <div class="tot" style="margin-top:8px"><span>Still owed (all unpaid)</span><span style="color:var(--red)">${money(PR.totals.owed)}</span></div>
+      <div class="sub">"Still owed" = every shift ever worked minus every payment you recorded.</div></div>
+    <div class="card"><div class="sec">👥 Tap a person to pay</div>${rows || '<div class="sub">No one yet.</div>'}</div>`;
+}
+function applyRange() {
+  const f = $('pfFrom').value, t = $('pfTo').value;
+  if (!f || !t) return alert('Pick both dates.');
+  if (t < f) return alert('"To" must be the same day or later than "From".');
+  loadPay(f, t);
+}
+async function openPay(id) {
+  try {
+    payId = id; const r = PR.rows.find(x => x.id === id), j = await call('payments', { userId: id });
+    const hist = j.payments.map(p => `<div class="row"><span>${dayKey(p.paid_at)} · ${tm(p.paid_at)}<small>${esc(p.note || 'no note')}${p.by ? ' · by ' + esc(p.by.display_name) : ''}</small></span><span style="display:flex;gap:8px;align-items:center"><b>${money(parseFloat(p.amount))}</b><button class="mini r" onclick="undoPay(${p.id})">Undo</button></span></div>`).join('') || '<div class="sub">No payments yet.</div>';
+    $('payBox').innerHTML = `<button class="back" onclick="loadPay()">‹ Back to payroll</button>
+      <div class="card"><div class="tot"><span>${esc(r.name)}</span><span style="color:${r.owed > 0.004 ? 'var(--red)' : 'var(--green)'}">Owe ${money(r.owed)}</span></div>
+        <div class="sub">Earned (all time) ${money(r.earned_all)} − Paid ${money(r.paid_all)}</div></div>
+      <div class="card"><div class="sec">💵 Record a payment</div>
+        <div class="field"><label>Amount ($)</label><input id="payAmt" type="number" step="0.01" inputmode="decimal" value="${r.owed > 0.004 ? r.owed.toFixed(2) : ''}"/></div>
+        <div class="field"><label>Note (optional)</label><input id="payNote" placeholder="e.g. paid cash"/></div>
+        <button class="btn" onclick="doPay()">Mark as paid</button>
+        <div class="sub">You can't pay more than what you owe.</div></div>
+      <div class="card"><div class="sec">🧾 Payment history</div>${hist}</div>`;
+  } catch (e) { alert(e.message); }
+}
+async function doPay() {
+  if (payBusy) return;
+  const amt = parseFloat($('payAmt').value), note = $('payNote').value, r = PR.rows.find(x => x.id === payId);
+  if (!(amt > 0)) return alert('Enter the amount you are paying.');
+  if (!confirm(`Record a payment of ${money(amt)} to ${r.name}?`)) return;
+  payBusy = true;
+  try { await call('pay', { userId: payId, amount: amt, note }); alert('Payment recorded'); await loadPay(); openPay(payId); } catch (e) { alert(e.message); } finally { payBusy = false; }
+}
+async function undoPay(id) {
+  if (!confirm('Delete this payment record? That amount will count as owed again.')) return;
+  try { await call('undoPay', { paymentId: id }); await loadPay(); openPay(payId); } catch (e) { alert(e.message); }
+}
+
+// Push notifications (arrive even when the site is closed)
+const VAPID_PUBLIC = 'BKVynt7fmfItIj6IOrBFG1ImxsBc9S_UcQcx856U4kid6Ul4BNG_DPLSDzYQL22cFIt4c5_LHWLjrZOOAHTdeZU';
+const b64 = x => { const raw = atob((x + '='.repeat((4 - x.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, c => c.charCodeAt(0)); };
+async function enablePush(silent) {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    if (!silent) alert("This browser can't receive notifications. On iPhone, open the site from the Home Screen icon (delete it and add it again if it was added before).");
+    return false;
+  }
+  try {
+    const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (perm !== 'granted') { if (!silent) alert('Notifications are blocked. Allow them for this app in your phone settings.'); return false; }
+    const reg = await navigator.serviceWorker.register('/sw.js'); await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(VAPID_PUBLIC) });
+    await call('subscribe', { sub: sub.toJSON() });
+    return true;
+  } catch (e) { if (!silent) alert('Could not turn on notifications: ' + e.message); return false; }
+}
+async function pushStatus() {
+  const el = $('pushStat'); if (!el) return; let t = 'Not on yet. Press the button below.';
+  try {
+    if (!('Notification' in window) || !('PushManager' in window)) t = "❌ This browser can't receive notifications. On iPhone, open the site from the Home Screen icon.";
+    else if (Notification.permission === 'denied') t = '❌ Blocked. Allow notifications for this app in your phone settings.';
+    else if (Notification.permission === 'granted') { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription(); t = sub ? '✅ On for this phone.' : 'Allowed, but not registered yet. Press the button below.'; }
+  } catch (e) {}
+  el.textContent = t;
+}
+async function testPush() { try { await call('testPush'); alert('Sent! You should get a notification in a few seconds. Try locking your phone.'); } catch (e) { alert(e.message); } }
 
 // Settings
 async function savePass() {
