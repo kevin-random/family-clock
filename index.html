@@ -203,7 +203,13 @@ async function boot() {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh().catch(() => {}); beaconPing(); keepAwake(); } });
     beaconPing(); keepAwake();
   }
-  if ('Notification' in window && Notification.permission === 'granted') enablePush(true);
+  if ('Notification' in window && Notification.permission === 'granted') enablePush(true);
+  // Turn notifications on by default: the browser only allows the permission prompt after a tap, so ask on the first tap after login
+  if ('Notification' in window && Notification.permission === 'default' && !window._autoPush) {
+    window._autoPush = true;
+    const go = () => { document.removeEventListener('click', go, true); enablePush(true).then(pushStatus); };
+    document.addEventListener('click', go, true);
+  }
   if (/[?&]still=1/.test(location.search)) { history.replaceState(null, '', '/'); if (S.open) act('still'); }
   pushStatus();
 }
