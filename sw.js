@@ -11,6 +11,9 @@ self.addEventListener('push', e => {
     badge: '/icon-192.png',
     tag: d.tag || 'clock',
     renotify: true,
+    silent: false,                              // play the phone's notification sound
+    vibrate: [500, 200, 500, 200, 500],         // Android; iPhone uses its own vibration setting
+    requireInteraction: true,                   // stay on screen until tapped, where supported
     data: { url: d.url || '/' }
   }));
 });

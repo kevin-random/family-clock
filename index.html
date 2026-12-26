@@ -65,6 +65,13 @@ input,select{font-family:inherit;font-size:1rem}
 .person small{display:block;color:var(--muted);font-size:.72rem;margin-top:2px}
 .person span:last-child{color:var(--green);font-weight:800;white-space:nowrap}
 .two{display:flex;gap:8px}.two .field{flex:1}
+.eye{background:var(--bg);color:var(--navy);border:1px solid var(--border);border-radius:8px;padding:5px 10px;font-size:.75rem;font-weight:700;margin-left:8px;vertical-align:middle}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.cal button{background:none;border-radius:8px;padding:9px 0;color:var(--navy);font-size:.85rem}
+.cal button.mid{background:#dcf2e6}.cal button.end{background:var(--green);color:#fff;font-weight:800}
+.cal small{color:var(--muted);font-size:.68rem}
+.calhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+textarea{width:100%;border:2px solid var(--border);border-radius:10px;padding:11px;font-family:inherit;font-size:1rem}
 </style>
 </head>
 <body>
@@ -100,26 +107,31 @@ input,select{font-family:inherit;font-size:1rem}
     <div class="card" style="text-align:center">
       <div class="status" id="stLbl">Not punched in</div>
       <div class="timer" id="timer">00:00:00</div>
-      <div class="money" id="live">$0.00</div>
-      <div class="sub" id="liveSub">Earned this shift</div>
+      <div><span class="money" id="live">••••</span><button class="eye" id="eye-shift" onclick="peek('shift')">👁 Show</button></div>
+      <div class="sub">Earned this shift</div>
+      <div class="sub">Hourly rate: <b id="liveRate">••••</b><button class="eye" id="eye-rate" onclick="peek('rate')">👁 Show</button></div>
       <button class="big in" id="mainBtn" onclick="mainAction()">PUNCH IN</button>
       <button class="still hide" id="stillBtn" onclick="stillHere()">✋ I'm still here</button>
       <div class="sub hide" id="autoNote"></div>
     </div>
     <div class="card">
-      <div class="tot"><span>Today total</span><span id="todayTotal" style="color:var(--green)">$0.00</span></div>
+      <div class="tot"><span>Today total</span><span><span id="todayTotal" style="color:var(--green)">••••</span><button class="eye" id="eye-today" onclick="peek('today')">👁 Show</button></span></div>
       <div class="sub" id="todayHours">0h 0m</div>
       <div id="todayList" style="margin-top:8px"></div>
     </div>
   </div>
 
   <div class="view hide" id="v-reports">
-    <div class="field"><select id="range" onchange="loadReports()">
-      <option value="7">Last 7 days</option><option value="month">This month</option>
-      <option value="30">Last 30 days</option><option value="all">All time</option></select></div>
+    <div class="card"><div class="sec">📅 Choose dates</div><div id="repCal"></div>
+      <div class="two"><button class="btn alt" onclick="quickRange(false)">This month</button><button class="btn alt" onclick="quickRange(true)">All time</button></div></div>
     <div class="field hide" id="repUserWrap"><select id="repUser" onchange="loadReports()"></select></div>
-    <div class="card"><div class="tot"><span>Total</span><span id="repTotal" style="color:var(--green)">$0.00</span></div>
+    <div class="card"><div class="tot"><span>Earned in these dates</span><span id="repTotal" style="color:var(--green)">$0.00</span></div>
       <div class="sub" id="repHours"></div></div>
+    <div class="card"><div class="sec">💵 Account balance (all time)</div>
+      <div class="tot"><span>Money paid</span><span id="repPaid" style="color:var(--green)">$0.00</span></div>
+      <div class="tot" style="margin-top:8px"><span>Left to be paid</span><span id="repOwed" style="color:var(--red)">$0.00</span></div>
+      <div class="sub" id="repEarned"></div>
+      <div class="sec" style="margin-top:12px">Payments in these dates</div><div id="repPays"></div></div>
     <div class="card" id="repList"></div>
   </div>
 
@@ -133,7 +145,7 @@ input,select{font-family:inherit;font-size:1rem}
       <button class="btn" onclick="enablePush(false).then(pushStatus)">Turn on notifications</button>
       <button class="btn alt" onclick="testPush()">Send me a test notification</button>
       <div class="sub">On iPhone: open the site from the Home Screen icon. If you added it before this update, delete the icon and add it again.</div></div>
-    <div class="card"><div class="tot"><span>My hourly rate</span><span id="myRate"></span></div>
+    <div class="card"><div class="tot"><span>My hourly rate</span><span><span id="myRate">••••</span><button class="eye" id="eye-rate2" onclick="peek('rate')">👁 Show</button></span></div>
       <div class="sub">Only Kevin and David can change rates.</div></div>
     <div class="card">
       <div class="field"><label>New password</label><input id="newPass" type="password"/></div>
@@ -217,7 +229,6 @@ async function boot() {
 function applyState(j) {
   S = j;
   if (S.cut) alert('Your shift was stopped because you were off the store wifi for more than 10 minutes. Punch in again when you are back.');
-  $('myRate').textContent = money(parseFloat(S.user.hourly_rate)) + '/hr';
   renderToday(); tick();
 }
 async function refresh() { applyState(await call('me')); }
@@ -233,8 +244,18 @@ function renderToday() {
   if (S.locked) $('lockNotice').textContent = '⏸ An admin clocked you out. You can punch in again at ' + tm(S.locked) + '.';
   const list = S.today.slice(); if (open && !list.find(s => s.id === open.id)) list.push(open); S.list = list;
   $('todayList').innerHTML = list.map(s =>
-    `<div class="row"><span>${tm(s.punch_in)} → ${s.punch_out ? tm(s.punch_out) : 'now'}<small>${dur(durOf(s))}${s.auto_closed ? ' · ' + (s.close_reason || 'auto-closed at last check-in') : ''}${s.manual ? ' · added by admin' : ''}</small></span><b>${money(payOf(s))}</b></div>`).join('');
+    `<div class="row"><span>${tm(s.punch_in)} → ${s.punch_out ? tm(s.punch_out) : 'now'}<small>${dur(durOf(s))}${s.auto_closed ? ' · ' + (s.close_reason || 'auto-closed at last check-in') : ''}${s.manual ? ' · added by admin' : ''}</small></span><b>${hid('today', money(payOf(s)))}</b></div>`).join('');
 }
+
+// Money is hidden until the person taps Show, and hides again when they leave the app
+const shown = { shift: false, today: false, rate: false };
+const hid = (k, v) => shown[k] ? v : '••••';
+function drawEyes() {
+  [['shift', 'shift'], ['today', 'today'], ['rate', 'rate'], ['rate2', 'rate']].forEach(([id, k]) => { $('eye-' + id).textContent = shown[k] ? '🙈 Hide' : '👁 Show'; });
+  if (S) { renderToday(); tick(); }
+}
+function peek(k) { shown[k] = !shown[k]; drawEyes(); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) { shown.shift = shown.today = shown.rate = false; drawEyes(); } });
 
 function tick() {
   if (!S) return; const open = S.open;
@@ -244,11 +265,12 @@ function tick() {
     $('awayNotice').textContent = '📶 You are off the store wifi. Your shift stops counting in ' + clock(aw) + ' unless you get back.';
     if (aw <= 0 && !window._r) { window._r = 1; refresh().catch(() => {}).finally(() => { window._r = 0; }); }
   }
+  const rate = money(parseFloat(open ? open.rate : S.user.hourly_rate)) + '/hr';
+  $('liveRate').textContent = hid('rate', rate); $('myRate').textContent = hid('rate', rate);
   if (open) {
     const el = nowMs() - new Date(open.punch_in).getTime();
     $('timer').textContent = clock(el);
-    $('live').textContent = money(el / H * parseFloat(open.rate));
-    $('liveSub').textContent = 'Earned this shift · $' + parseFloat(open.rate).toFixed(2) + '/hr';
+    $('live').textContent = hid('shift', money(el / H * parseFloat(open.rate)));
     const since = nowMs() - new Date(open.last_confirm).getTime(), left = AUTOCLOSE - since;
     $('autoNote').textContent = 'Last check-in ' + tm(open.last_confirm) + ' · auto-fix in ' + clock(left);
     if (left <= 0) { refresh().catch(() => {}); return; }
@@ -258,14 +280,14 @@ function tick() {
       const key = open.id + '_' + open.last_confirm + '_' + Math.floor(since / REMIND);
       if (key !== notifiedKey) { notifiedKey = key; notify('Are you still working? Tap "I\'m still here".'); }
     } else $('banner').classList.add('hide');
-  } else { $('timer').textContent = '00:00:00'; $('live').textContent = '$0.00'; $('liveSub').textContent = 'Earned this shift'; }
+  } else { $('timer').textContent = '00:00:00'; $('live').textContent = hid('shift', '$0.00'); }
   const l = S.list || [];
-  $('todayTotal').textContent = money(l.reduce((a, s) => a + payOf(s), 0));
+  $('todayTotal').textContent = hid('today', money(l.reduce((a, s) => a + payOf(s), 0)));
   $('todayHours').textContent = dur(l.reduce((a, s) => a + durOf(s), 0)) + ' worked today';
 }
 
 function notify(msg) {
-  try { if ('Notification' in window && Notification.permission === 'granted') new Notification('⏱️ Time Clock', { body: msg }); } catch (e) {}
+  try { if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) navigator.serviceWorker.ready.then(r => r.showNotification('⏱️ Time Clock', { body: msg, tag: 'still', renotify: true, silent: false, vibrate: [500, 200, 500, 200, 500], icon: '/icon-192.png' })); } catch (e) {}
   try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {}
 }
 
@@ -287,7 +309,7 @@ function stillHere() { act('still'); }
 // Tabs
 function tab(t) {
   ['today', 'reports', 'pay', 'team', 'settings'].forEach(x => { $('t-' + x).classList.toggle('on', x === t); $('v-' + x).classList.toggle('hide', x !== t); });
-  if (t === 'reports') { if (S.user.is_admin && !$('repUser').options.length) loadUserPicker(); else loadReports(); }
+  if (t === 'reports') { drawCal('repCal', rep, loadReports); if (S.user.is_admin && !$('repUser').options.length) loadUserPicker(); else loadReports(); }
   if (t === 'pay') loadPay(); if (t === 'settings') pushStatus(); if (t === 'team') loadTeam(); if (t === 'today') refresh().catch(() => {});
 }
 async function loadUserPicker() {
@@ -296,10 +318,50 @@ async function loadUserPicker() {
   loadReports();
 }
 
+// Calendar: tap the first day, then the last day
+const cals = {};
+const monthStart = () => todayStr().slice(0, 8) + '01';
+const rep = { from: monthStart(), to: todayStr() };
+const nice = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+function drawCal(id, range, done) {
+  const c = cals[id] = cals[id] || { month: range.to.slice(0, 7), start: null };
+  c.range = range; c.done = done;
+  const [y, m] = c.month.split('-').map(Number), first = new Date(Date.UTC(y, m - 1, 1));
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  let cells = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(d => `<small>${d}</small>`).join('') + '<span></span>'.repeat(first.getUTCDay());
+  for (let n = 1; n <= days; n++) {
+    const d = c.month + '-' + String(n).padStart(2, '0');
+    const cls = (c.start ? d === c.start : d === range.from || d === range.to) ? 'end' : (!c.start && d > range.from && d < range.to ? 'mid' : '');
+    cells += `<button class="${cls}" onclick="pickDay('${id}','${d}')">${n}</button>`;
+  }
+  $(id).innerHTML = `<div class="calhead"><button class="eye" onclick="moveCal('${id}',-1)">‹</button><b>${first.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' })}</b><button class="eye" onclick="moveCal('${id}',1)">›</button></div>
+    <div class="cal">${cells}</div>
+    <div class="sub" style="margin:8px 0">${c.start ? 'From ' + nice(c.start) + '. Now tap the last day.' : (range.from === '2000-01-01' ? 'All time' : 'From ' + nice(range.from) + ' to ' + nice(range.to))}</div>`;
+}
+function moveCal(id, step) {
+  const c = cals[id], [y, m] = c.month.split('-').map(Number);
+  c.month = new Date(Date.UTC(y, m - 1 + step, 1)).toISOString().slice(0, 7);
+  drawCal(id, c.range, c.done);
+}
+function pickDay(id, d) {
+  const c = cals[id];
+  if (!c.start) { c.start = d; return drawCal(id, c.range, c.done); }
+  [c.range.from, c.range.to] = [c.start, d].sort(); c.start = null;
+  drawCal(id, c.range, c.done); c.done();
+}
+function quickRange(all) {
+  rep.from = all ? '2000-01-01' : monthStart(); rep.to = todayStr();
+  cals.repCal = null; drawCal('repCal', rep, loadReports); loadReports();
+}
+
 // Reports (exact punch in / out times, Lebanon time)
 async function loadReports() {
   try {
-    const j = await call('report', { range: $('range').value, userId: S.user.is_admin ? $('repUser').value : undefined });
+    const j = await call('report', { from: rep.from, to: rep.to, userId: S.user.is_admin ? $('repUser').value : undefined });
+    const all = S.user.is_admin && $('repUser').value === 'all';
+    $('repPaid').textContent = money(j.balance.paid); $('repOwed').textContent = money(j.balance.owed);
+    $('repEarned').textContent = 'Earned all time: ' + money(j.balance.earned);
+    $('repPays').innerHTML = j.payments.map(p => `<div class="row"><span>${all ? esc(p.name) + ' · ' : ''}${dayKey(p.paid_at)}<small>${esc(p.note || 'no note')}</small></span><b>${money(parseFloat(p.amount))}</b></div>`).join('') || '<div class="sub">No payments in these dates.</div>';
     const days = {}; let tp = 0, tms = 0;
     j.shifts.forEach(s => { const k = dayKey(s.punch_in); (days[k] = days[k] || []).push(s); tp += payOf(s); tms += durOf(s); });
     $('repTotal').textContent = money(tp); $('repHours').textContent = dur(tms) + ' worked';
@@ -326,8 +388,25 @@ async function loadTeam() {
   }).join('');
   $('teamBox').innerHTML = `<div class="card"><div class="tot"><span>Everyone today</span><span style="color:var(--green)">${money(tot)}</span></div></div>
     <div class="card"><div class="sec">👥 People (tap one to manage)</div>${rows}</div>
+    <div class="card"><div class="sec">📣 Send a message to a phone</div>
+      <div class="field"><label>To</label><select id="msgTo"><option value="all">Everyone else</option>${T.users.filter(u => u.is_active && u.id !== S.user.id).map(u => `<option value="${u.id}">${esc(u.display_name)}</option>`).join('')}</select></div>
+      <div class="field"><label>Message</label><textarea id="msgText" rows="3" maxlength="200"></textarea></div>
+      <button class="btn" id="msgBtn" onclick="sendMsg()">Send message</button></div>
     <button class="btn alt" onclick="newUserPage()">➕ New account</button>
     <button class="btn alt" onclick="netPage()">📶 Store network</button>`;
+}
+
+async function sendMsg() {
+  const message = $('msgText').value.trim(), to = $('msgTo');
+  if (!message) return alert('Type a message first.');
+  if (!confirm('Send this to ' + to.options[to.selectedIndex].text + '?')) return;
+  $('msgBtn').disabled = true;
+  try {
+    const j = await call('sendMessage', { userId: to.value, message });
+    $('msgText').value = '';
+    alert('Sent to: ' + (j.reached.join(', ') || 'no one') + (j.missed.length ? '\nNot delivered (notifications off): ' + j.missed.join(', ') : ''));
+  } catch (e) { alert(e.message); }
+  $('msgBtn').disabled = false;
 }
 
 async function openPerson(id) {
@@ -427,18 +506,12 @@ async function loadPay(from, to) {
   try { PR = await call('payroll', prRange); } catch (e) { $('payBox').textContent = e.message; return; }
   const rows = PR.rows.map(r => `<button class="person" onclick="openPay(${r.id})"><span>${esc(r.name)}${r.active ? '' : ' (disabled)'}<small>Earned in these dates: ${money(r.earned_range)} · ${dur(r.hours_range * H)}</small></span><span style="color:${r.owed > 0.004 ? 'var(--red)' : 'var(--green)'}">Owe ${money(r.owed)} ›</span></button>`).join('');
   $('payBox').innerHTML = `<div class="card"><div class="sec">📅 Choose dates</div>
-      <div class="two"><div class="field"><label>From</label><input id="pfFrom" type="date" value="${prRange.from}"/></div><div class="field"><label>To</label><input id="pfTo" type="date" value="${prRange.to}"/></div></div>
-      <button class="btn alt" onclick="applyRange()">Show these dates</button></div>
+      <div id="payCal"></div></div>
     <div class="card"><div class="tot"><span>Earned in these dates</span><span style="color:var(--green)">${money(PR.totals.earned_range)}</span></div>
       <div class="tot" style="margin-top:8px"><span>Still owed (all unpaid)</span><span style="color:var(--red)">${money(PR.totals.owed)}</span></div>
       <div class="sub">"Still owed" = every shift ever worked minus every payment you recorded.</div></div>
     <div class="card"><div class="sec">👥 Tap a person to pay</div>${rows || '<div class="sub">No one yet.</div>'}</div>`;
-}
-function applyRange() {
-  const f = $('pfFrom').value, t = $('pfTo').value;
-  if (!f || !t) return alert('Pick both dates.');
-  if (t < f) return alert('"To" must be the same day or later than "From".');
-  loadPay(f, t);
+  drawCal('payCal', prRange, () => loadPay());
 }
 async function openPay(id) {
   try {
