@@ -66,11 +66,6 @@ input,select{font-family:inherit;font-size:1rem}
 .person span:last-child{color:var(--green);font-weight:800;white-space:nowrap}
 .two{display:flex;gap:8px}.two .field{flex:1}
 .eye{background:var(--bg);color:var(--navy);border:1px solid var(--border);border-radius:8px;padding:5px 10px;font-size:.75rem;font-weight:700;margin-left:8px;vertical-align:middle}
-.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
-.cal button{background:none;border-radius:8px;padding:9px 0;color:var(--navy);font-size:.85rem}
-.cal button.mid{background:#dcf2e6}.cal button.end{background:var(--green);color:#fff;font-weight:800}
-.cal small{color:var(--muted);font-size:.68rem}
-.calhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
 textarea{width:100%;border:2px solid var(--border);border-radius:10px;padding:11px;font-family:inherit;font-size:1rem}
 </style>
 </head>
@@ -122,8 +117,9 @@ textarea{width:100%;border:2px solid var(--border);border-radius:10px;padding:11
   </div>
 
   <div class="view hide" id="v-reports">
-    <div class="card"><div class="sec">📅 Choose dates</div><div id="repCal"></div>
-      <div class="two"><button class="btn alt" onclick="quickRange(false)">This month</button><button class="btn alt" onclick="quickRange(true)">All time</button></div></div>
+    <div class="card"><div class="sec">📅 Choose dates</div>
+      <div class="two"><div class="field"><label>From</label><input id="rfFrom" type="date"/></div><div class="field"><label>To</label><input id="rfTo" type="date"/></div></div>
+      <button class="btn alt" onclick="applyRep()">Show these dates</button></div>
     <div class="field hide" id="repUserWrap"><select id="repUser" onchange="loadReports()"></select></div>
     <div class="card"><div class="tot"><span>Earned in these dates</span><span id="repTotal" style="color:var(--green)">$0.00</span></div>
       <div class="sub" id="repHours"></div></div>
@@ -309,7 +305,7 @@ function stillHere() { act('still'); }
 // Tabs
 function tab(t) {
   ['today', 'reports', 'pay', 'team', 'settings'].forEach(x => { $('t-' + x).classList.toggle('on', x === t); $('v-' + x).classList.toggle('hide', x !== t); });
-  if (t === 'reports') { drawCal('repCal', rep, loadReports); if (S.user.is_admin && !$('repUser').options.length) loadUserPicker(); else loadReports(); }
+  if (t === 'reports') { initRep(); if (S.user.is_admin && !$('repUser').options.length) loadUserPicker(); else loadReports(); }
   if (t === 'pay') loadPay(); if (t === 'settings') pushStatus(); if (t === 'team') loadTeam(); if (t === 'today') refresh().catch(() => {});
 }
 async function loadUserPicker() {
@@ -318,40 +314,18 @@ async function loadUserPicker() {
   loadReports();
 }
 
-// Calendar: tap the first day, then the last day
-const cals = {};
-const monthStart = () => todayStr().slice(0, 8) + '01';
-const rep = { from: monthStart(), to: todayStr() };
-const nice = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
-function drawCal(id, range, done) {
-  const c = cals[id] = cals[id] || { month: range.to.slice(0, 7), start: null };
-  c.range = range; c.done = done;
-  const [y, m] = c.month.split('-').map(Number), first = new Date(Date.UTC(y, m - 1, 1));
-  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  let cells = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(d => `<small>${d}</small>`).join('') + '<span></span>'.repeat(first.getUTCDay());
-  for (let n = 1; n <= days; n++) {
-    const d = c.month + '-' + String(n).padStart(2, '0');
-    const cls = (c.start ? d === c.start : d === range.from || d === range.to) ? 'end' : (!c.start && d > range.from && d < range.to ? 'mid' : '');
-    cells += `<button class="${cls}" onclick="pickDay('${id}','${d}')">${n}</button>`;
-  }
-  $(id).innerHTML = `<div class="calhead"><button class="eye" onclick="moveCal('${id}',-1)">‹</button><b>${first.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' })}</b><button class="eye" onclick="moveCal('${id}',1)">›</button></div>
-    <div class="cal">${cells}</div>
-    <div class="sub" style="margin:8px 0">${c.start ? 'From ' + nice(c.start) + '. Now tap the last day.' : (range.from === '2000-01-01' ? 'All time' : 'From ' + nice(range.from) + ' to ' + nice(range.to))}</div>`;
+// Report dates (filled in the first time Reports is opened)
+let rep = null;
+function initRep() {
+  if (rep) return;
+  const t = todayStr(); rep = { from: t.slice(0, 8) + '01', to: t };
+  $('rfFrom').value = rep.from; $('rfTo').value = rep.to;
 }
-function moveCal(id, step) {
-  const c = cals[id], [y, m] = c.month.split('-').map(Number);
-  c.month = new Date(Date.UTC(y, m - 1 + step, 1)).toISOString().slice(0, 7);
-  drawCal(id, c.range, c.done);
-}
-function pickDay(id, d) {
-  const c = cals[id];
-  if (!c.start) { c.start = d; return drawCal(id, c.range, c.done); }
-  [c.range.from, c.range.to] = [c.start, d].sort(); c.start = null;
-  drawCal(id, c.range, c.done); c.done();
-}
-function quickRange(all) {
-  rep.from = all ? '2000-01-01' : monthStart(); rep.to = todayStr();
-  cals.repCal = null; drawCal('repCal', rep, loadReports); loadReports();
+function applyRep() {
+  const f = $('rfFrom').value, t = $('rfTo').value;
+  if (!f || !t) return alert('Pick both dates.');
+  if (t < f) return alert('"To" must be the same day or later than "From".');
+  rep = { from: f, to: t }; loadReports();
 }
 
 // Reports (exact punch in / out times, Lebanon time)
@@ -506,12 +480,18 @@ async function loadPay(from, to) {
   try { PR = await call('payroll', prRange); } catch (e) { $('payBox').textContent = e.message; return; }
   const rows = PR.rows.map(r => `<button class="person" onclick="openPay(${r.id})"><span>${esc(r.name)}${r.active ? '' : ' (disabled)'}<small>Earned in these dates: ${money(r.earned_range)} · ${dur(r.hours_range * H)}</small></span><span style="color:${r.owed > 0.004 ? 'var(--red)' : 'var(--green)'}">Owe ${money(r.owed)} ›</span></button>`).join('');
   $('payBox').innerHTML = `<div class="card"><div class="sec">📅 Choose dates</div>
-      <div id="payCal"></div></div>
+      <div class="two"><div class="field"><label>From</label><input id="pfFrom" type="date" value="${prRange.from}"/></div><div class="field"><label>To</label><input id="pfTo" type="date" value="${prRange.to}"/></div></div>
+      <button class="btn alt" onclick="applyRange()">Show these dates</button></div>
     <div class="card"><div class="tot"><span>Earned in these dates</span><span style="color:var(--green)">${money(PR.totals.earned_range)}</span></div>
       <div class="tot" style="margin-top:8px"><span>Still owed (all unpaid)</span><span style="color:var(--red)">${money(PR.totals.owed)}</span></div>
       <div class="sub">"Still owed" = every shift ever worked minus every payment you recorded.</div></div>
     <div class="card"><div class="sec">👥 Tap a person to pay</div>${rows || '<div class="sub">No one yet.</div>'}</div>`;
-  drawCal('payCal', prRange, () => loadPay());
+}
+function applyRange() {
+  const f = $('pfFrom').value, t = $('pfTo').value;
+  if (!f || !t) return alert('Pick both dates.');
+  if (t < f) return alert('"To" must be the same day or later than "From".');
+  loadPay(f, t);
 }
 async function openPay(id) {
   try {
