@@ -130,10 +130,22 @@ module.exports = async (req, res) => {
       return out(Object.assign({ ok: true }, await state(false)));
     }
     if (a === 'report') {
-      let q = 'tc_shifts?punch_in=gte.' + rangeStart(String(b.range || '7'), now).toISOString() + '&order=punch_in.desc&select=*,tc_users(display_name)';
-      if (!admin) q += '&user_id=eq.' + u.id;
-      else if (b.userId && b.userId !== 'all') q += '&user_id=eq.' + parseInt(b.userId, 10);
-      return out({ shifts: await db(q) });
+      const re = /^\d{4}-\d{2}-\d{2}$/, dated = re.test(b.from || '') && re.test(b.to || '');
+      const from = dated ? beirutToUtc(b.from, '00:00') : rangeStart(String(b.range || '7'), now);
+      const to = dated ? new Date(beirutToUtc(b.to, '00:00').getTime() + 86400000) : new Date(now.getTime() + 86400000);
+      // Staff only ever see their own; admins can pick one person or everyone
+      const who = !admin ? u.id : (b.userId && b.userId !== 'all' ? parseInt(b.userId, 10) : null);
+      const mine = who ? '&user_id=eq.' + who : '';
+      const [shifts, pays, rows] = await Promise.all([
+        db('tc_shifts?punch_in=gte.' + enc(from) + '&punch_in=lt.' + enc(to) + mine + '&order=punch_in.desc&select=*,tc_users(display_name)'),
+        db('tc_payments?paid_at=gte.' + enc(from) + '&paid_at=lt.' + enc(to) + mine + '&order=paid_at.desc&limit=200&select=user_id,amount,note,paid_at'),
+        db('rpc/tc_payroll', { method: 'POST', body: JSON.stringify({ p_from: new Date(0).toISOString(), p_to: now.toISOString() }) })
+      ]);
+      const sel = rows.filter(r => !who || r.user_id === who);
+      const sum = k => r2(sel.reduce((s, r) => s + (parseFloat(r[k]) || 0), 0));
+      const earned = sum('earned_all'), paid = sum('paid_all');
+      const payments = pays.map(p => Object.assign(p, { name: (rows.find(r => r.user_id === p.user_id) || {}).name || '' }));
+      return out({ shifts, payments, balance: { earned, paid, owed: r2(earned - paid) } });
     }
     if (a === 'setPassword') {
       const target = admin && b.userId ? parseInt(b.userId, 10) : u.id;
@@ -158,6 +170,18 @@ module.exports = async (req, res) => {
       const users = (await db('tc_users?select=*&order=id')).map(clean);
       const shifts = await db('tc_shifts?punch_in=gte.' + dayStart(now).toISOString() + '&select=*');
       return out({ users, shifts, allowed, manual, beacon, ip });
+    }
+    if (a === 'sendMessage') {
+      const text = String(b.message || '').trim().slice(0, 200);
+      if (!text) return fail('Type a message first.');
+      let q = 'tc_users?is_active=eq.true&select=id,display_name';
+      q += b.userId === 'all' ? '&id=neq.' + u.id : '&id=eq.' + parseInt(b.userId, 10);
+      const reached = [], missed = [];
+      for (const t of await db(q)) {
+        const n = await push.sendToUser(db, t.id, { title: '💬 Message from ' + u.display_name, body: text, url: '/', tag: 'msg-' + now.getTime() });
+        (n ? reached : missed).push(t.display_name);
+      }
+      return out({ ok: true, reached, missed });
     }
     if (a === 'beacon') {
       if (!ip) return fail('Could not read your network address.');
